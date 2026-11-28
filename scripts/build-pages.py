@@ -7,6 +7,10 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parents[1]
+PUBLIC_ROOT = {'README.md', 'app.js', 'index.html', 'protocol.js', 'robots.txt', 'sitemap.xml', 'styles.css'}
+PUBLIC_DIRS = {'docs', 'flasher', 'images', 'js', 'json_editor', 'lab', 'matrix', 'pro', 'src', 'styles'}
+RELEASE_DIR = Path('firmware/custom/he30-v0.28')
+DONOR_NOTES = Path('firmware/reference/Zuoya-HE30-FD50-V115-20250707.json')
 TAG = re.compile(r'<(?:script|link)\b[^>]*>', re.I)
 ATTRIBUTE = re.compile(r'\b(src|href)=("|\')([^"\']+)\2', re.I)
 IMPORT = re.compile(r"(\b(?:from\s+|import\s+|import\(\s*))(['\"])(\.{1,2}/[^'\"\n]+)\2")
@@ -33,12 +37,23 @@ def write_html(source, name, revision):
     return re.sub(r'</head\s*>', lambda m: watch + m[0], html, count=1, flags=re.I)
 
 
+def is_public(name):
+    if name.name.endswith('.test.mjs'):
+        return False
+    return (
+        name.as_posix() in PUBLIC_ROOT
+        or name.parts[0] in PUBLIC_DIRS
+        or name.is_relative_to(RELEASE_DIR)
+        or name == DONOR_NOTES
+    )
+
+
 def build(output, revision):
     paths = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')
     output.mkdir(parents=True, exist_ok=True)
     for text in filter(None, paths):
         name = Path(text)
-        if name.parts[0].startswith('.') or not (ROOT / name).is_file():
+        if not is_public(name) or not (ROOT / name).is_file():
             continue
         data = (ROOT / name).read_bytes()
         suffix = name.suffix.lower()

@@ -151,15 +151,8 @@ test('raw diagnostics attest custom firmware and read all36 words without writes
   await assert.rejects(readRawSamples(w),/signature/); assert.equal(wrong.sent.length,1); await w.close();
 });
 
-test('v0.3 image is experimental despite FB4C and its startup replies decode actual instruction-model output', async () => {
-  const base = new URL('../firmware/custom/he30-v0.3/', import.meta.url);
-  const manifest = JSON.parse(readFileSync(new URL('manifest.json', base), 'utf8'));
-  const fixtures = JSON.parse(readFileSync(new URL('status-fixtures.json', base), 'utf8'));
-  const image = new Uint8Array(readFileSync(new URL(manifest.name, base)));
-  const info = await inspectImage(image, webcrypto);
-  assert.equal(info.sha256, manifest.sha256); assert.equal(fixtures.sha256, manifest.sha256);
-  assert.equal(info.recognizable, true); assert.equal(info.experimental, true);
-  assert.equal(info.diagnosticProduct, 'H3B03'); assert.equal(info.identities[0].release, 0x0300);
+test('startup diagnostics decode v0.3 instruction-model replies', async () => {
+  const fixtures = JSON.parse(readFileSync(new URL('../tests/fixtures/he30-v0.3.json', import.meta.url), 'utf8'));
   class StartupDevice extends FakeDevice {
     constructor({ badChecksum = false, badSignature = false } = {}) { super({ pid: 0xfb4c, size: 64 }); this.productName = 'H3B03'; this.badChecksum = badChecksum; this.badSignature = badSignature; }
     async sendReport(reportId, data) {

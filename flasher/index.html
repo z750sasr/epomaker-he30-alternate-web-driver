@@ -21,13 +21,8 @@
       <p>Choose rates before loading the bundled image. A full flash installs factory profiles and clears calibration.</p>
     </fieldset>
     <div class="buttons"><button id="loadCustom" class="secondary">Load v0.28 HE30 Pro</button><a href="../pro/">HE30 Pro →</a><a href="keyboard.html">Keyboard & RGB setup →</a><a href="hardware.html">v0.4 mapping & RGB tests →</a><a href="startup.html">Startup diagnostics →</a></div>
-    <p class="warning">v0.28 adds a USB mouse switch and ten advanced slots per profile. Export settings before flashing and release all keys during startup. <a href="../firmware/custom/he30-v0.28/README.md">Build and test notes</a></p>
-    <p class="hint"><a href="../firmware/custom/he30-v0.20/Epomaker-HE30-EXPERIMENTAL-v0.20-Profile-Keys.bin" download>Download v0.20 profile-key test build</a>. Select the downloaded file above. Export each profile you want to keep before installing.</p>
-    <p class="hint"><a href="../firmware/custom/he30-v0.21/Epomaker-HE30-EXPERIMENTAL-v0.21-NKRO.bin" download>Download v0.21 NKRO test build</a> · <a href="../firmware/custom/he30-v0.21/README.md">Build and test notes</a></p>
-    <p class="hint">Before reflashing a calibrated custom build, export its key profile and lighting profile. A full-image flash clears the custom journal. <a href="../firmware/custom/he30-v0.5/Epomaker-HE30-EXPERIMENTAL-v0.5-Foundation.bin" download>Previous v0.5 without RGB</a></p>
-    <p class="hint">For the earlier manual RGB diagnostic page, <a href="../firmware/custom/he30-v0.4/Epomaker-HE30-EXPERIMENTAL-v0.4-Mapping-RGB.bin" download>download v0.4</a> and select it above. That page uses H3M04; it cannot control v0.5.</p>
-    <p class="hint">Previous v0.2 and v0.2b returned to recovery in hardware tests. v0.3 has now answered its dedicated status command. A loader acknowledgement alone still does not confirm application startup. <a href="../docs/failed-flash-2026-11-19.md">Previous investigation</a></p>
-    <p class="hint"><a href="../firmware/reference/Zuoya-HE30-FD50-V115-20250707.bin" download>Download extracted Zuoya V1.15 reference</a> · FD50 donor, unverified on Epomaker. Choose the downloaded file above to inspect it.</p>
+    <p class="warning">v0.28 is the last working HE30 Pro build. Use it with working OEM recovery. A full update replaces onboard profiles and calibration. Release all keys during startup. <a href="../firmware/custom/he30-v0.28/README.md">Build and test notes</a></p>
+    <p class="hint"><a href="../firmware/reference/Zuoya-HE30-FD50-V115-20250707.json">Read the Zuoya V1.15 image provenance</a> · FD50 donor image identified during development.</p>
     <label id="experimentalLabel" class="check warning" hidden><input id="experimental" type="checkbox"> Use this experimental image on my Epomaker HE30. Its hardware compatibility is unverified.</label>
     <p class="hint">Format and USB identity checks do not validate board wiring, calibration, bootloader boundaries or recovery. A configuration JSON is not a firmware backup.</p>
   </section>

@@ -1,7 +1,6 @@
 import {imageWithRates} from './rate-image.mjs';
 import { VID, APP_PID, BOOT_PID, DONOR_PID, hex, usbId, modeOf, connectionCandidates, connectionFilters, HIDTransport, versionPacket, inspectImage, flashImage, readStartupStatus } from './protocol.mjs';
-import { readKeyboardStatus } from './keyboard-protocol.mjs';
-import {FoundationClient} from './keyboard-protocol.mjs';
+import { FoundationClient, foundationRelease, readKeyboardStatus } from './keyboard-protocol.mjs';
 import {LightingClient} from './lighting-protocol.mjs';
 import {beginRecovery} from './recovery.mjs';
 const $ = id => document.getElementById(id);
@@ -33,8 +32,8 @@ function render() {
   $('cancel').disabled = !state.armed || state.writing;
   $('rescan').disabled = state.writing || state.preparing;
 }
-async function setImage(bytes, name) {
-  const info = await inspectImage(bytes);
+async function setImage(bytes, name, inspection) {
+  const info = inspection ?? await inspectImage(bytes);
   state.bytes = bytes; state.image = info; state.name = name;
   $('image').replaceChildren();
   const title = document.createElement('strong'); title.textContent = name;
@@ -47,6 +46,22 @@ async function setImage(bytes, name) {
   log('Firmware inspected.', { name, ...info });
   render();
 }
+function applicationStatus(name, release, afterFlash) {
+  if (release >= 0x0900) {
+    const next = release >= 0x1000 ? 'Release all keys while the startup baseline is captured. ' : '';
+    return afterFlash ? `${name} is responding. ${next}Open HE30 Pro to configure the four profiles.`
+      : `${name} connected. Open HE30 Pro for configuration.`;
+  }
+  if (release === 0x0700) return `${name} connected. Open Keyboard setup for the optional PA10 power tests.`;
+  if (release === 0x0600) return 'v0.6 foundation USB, H3K1 and H3L1 are responding. Open Keyboard setup for calibration and RGB.';
+  if (release === 0x0500) {
+    const connection = afterFlash ? 'v0.5 foundation USB and H3K1 are responding.' : 'H3K05 connected and H3K1 confirmed.';
+    return connection + ' Open Keyboard setup for calibration and bindings.';
+  }
+  if (name === 'H3M04') return 'v0.4 diagnostic USB is responding. Open Mapping & RGB tests for sensor capture.';
+  return 'v0.3 USB startup diagnostic is responding. Open Startup diagnostics to read its status.';
+}
+
 async function attach(device, { recoveryOnly = false, reprobe = false } = {}) {
   if (attaching || state.writing || !modeOf(device)) return;
   if (state.transport?.device === device && !state.transport.closed && !reprobe) { await maybeFlash(); return; }
@@ -80,24 +95,32 @@ async function attach(device, { recoveryOnly = false, reprobe = false } = {}) {
       }
       const version = reply[8] | reply[9] << 8;
       log(`Firmware field: 0x${hex(version)}`);
-      let startup, foundation;
-      if (['H3K05','H3K06','H3K07','H3K09','H3K10','H3K11','H3K12','H3K13','H3K14','H3K15','H3K16','H3K17','H3K18','H3K19','H3K20','H3K21','H3K22','H3K23','H3K24','H3K25','H3K26','H3K27','H3K28'].includes(device.productName)) {
-        if (version !== {H3K05:0x0500,H3K06:0x0600,H3K07:0x0700,H3K09:0x0900,H3K10:0x1000,H3K11:0x1100,H3K12:0x1200,H3K13:0x1300,H3K14:0x1400,H3K15:0x1500,H3K16:0x1600,H3K17:0x1700,H3K18:0x1800,H3K19:0x1900,H3K20:0x2000,H3K21:0x2100,H3K22:0x2200,H3K23:0x2300,H3K24:0x2400,H3K25:0x2500,H3K26:0x2600,H3K27:0x2700,H3K28:0x2800}[device.productName]) throw new Error(`${device.productName} returned an unexpected firmware version.`);
-        foundation = await readKeyboardStatus(transport);
-        log('H3K1 foundation firmware confirmed.', foundation);
-        if(['H3K06','H3K07','H3K09','H3K10','H3K11','H3K12','H3K13','H3K14','H3K15','H3K16','H3K17','H3K18','H3K19','H3K20','H3K21','H3K22','H3K23','H3K24','H3K25','H3K26','H3K27','H3K28'].includes(device.productName))log('H3L1 RGB extension confirmed.',await new LightingClient(new FoundationClient(transport)).readStatus());
+      const name = device.productName;
+      const release = foundationRelease(name);
+      const foundation = release !== 0 && release !== 0x0800;
+      const startup = name === 'H3B03' || name === 'H3M04';
+      if (foundation) {
+        if (version !== release) throw new Error(`${name} returned an unexpected firmware version.`);
+        log('H3K1 foundation firmware confirmed.', await readKeyboardStatus(transport));
+        if (release >= 0x0600) {
+          log('H3L1 RGB extension confirmed.', await new LightingClient(new FoundationClient(transport)).readStatus());
+        }
       }
-      if (['H3B03', 'H3M04'].includes(device.productName)) {
-        startup = await readStartupStatus(transport);
-        log('H3B1 startup diagnostic signature confirmed.', startup);
-      }
+      if (startup) log('H3B1 startup diagnostic signature confirmed.', await readStartupStatus(transport));
+
       if (state.awaitingApplication) {
         const expected = state.image?.identities || [];
         const match = expected.some(x => x.pid === device.productId && x.release === version);
-        state.awaitingApplication = false; state.stage = 'returned';
+        state.awaitingApplication = false;
+        state.stage = 'returned';
         $('progress').value = 100;
-        status(foundation ? ['H3K10','H3K11','H3K12','H3K13','H3K14','H3K15','H3K16','H3K17','H3K18','H3K19','H3K20','H3K21','H3K22','H3K23','H3K24','H3K25','H3K26','H3K27','H3K28'].includes(device.productName) ? device.productName+' is responding. Release all keys while the startup baseline is captured. Open HE30 Pro to configure the four profiles.' : device.productName==='H3K09' ? 'H3K09 is responding. Open HE30 Pro to calibrate and configure the four onboard profiles.' : device.productName==='H3K07' ? 'v0.7 PA10 power test USB, H3K1 and H3L1 are responding. Open Keyboard setup for the10-second weak pull-up/down tests. PA10 starts floating and RGB data is paused until a test.' : device.productName==='H3K06' ? 'v0.6 foundation USB, H3K1 and H3L1 are responding. Open Keyboard setup for calibration and the36-key/5-bar RGB controls. Calibrate, Enable typing and Save; physical behavior still needs testing.' : 'v0.5 foundation USB and H3K1 are responding. Open Keyboard setup, calibrate all36 keys, then Enable typing and Save. RGB is disabled. Physical key behavior still needs testing.' : startup ? device.productName === 'H3M04' ? 'v0.4 diagnostic USB is responding. Close this connection and open Mapping & RGB tests. Connecting there starts sensor capture automatically; RGB tests remain manual.' : 'v0.3 USB startup diagnostic is responding. Open Startup diagnostics to save its status. This test build does not type or scan keys.' : match ? 'Update sequence finished and the application identity/version matches the image. Test keys and recalibrate as needed.' : 'Application reconnected. Its identity/version was not confirmed against the image; check the log and test the keyboard.');
-      } else if (!state.armed) status(['H3K09','H3K10','H3K11','H3K12','H3K13','H3K14','H3K15','H3K16','H3K17','H3K18','H3K19','H3K20','H3K21','H3K22','H3K23','H3K24','H3K25','H3K26','H3K27','H3K28'].includes(device.productName) ? device.productName+' connected. Open HE30 Pro for configuration.' : foundation ? `${device.productName} connected and H3K1 confirmed. Open Keyboard setup for calibration, bindings and saved settings.${device.productName==='H3K07'?' PA10 power tests are available; the pin starts floating.':device.productName==='H3K06'?' RGB extension H3L1 confirmed.':' RGB is disabled.'}` : startup ? `${device.productName} diagnostic connected and H3B1 confirmed. Open ${device.productName === 'H3M04' ? 'Mapping & RGB tests' : 'Startup diagnostics'}; recovery entry remains experimental.` : 'Keyboard connected. Select an image, or enter recovery without flashing.');
+        status(match && (foundation || startup) ? applicationStatus(name, release, true)
+          : match ? 'Update sequence finished and the application identity/version matches the image. Test keys and recalibrate as needed.'
+          : 'Application reconnected. Its identity/version was not confirmed against the image; check the log and test the keyboard.');
+      } else if (!state.armed) {
+        status(foundation || startup ? applicationStatus(name, release, false)
+          : 'Keyboard connected. Select an image, or enter recovery without flashing.');
+      }
     } else if (transition) {
       const disconnected = transition.disconnected;
       transition = null;
@@ -226,7 +249,7 @@ $('loadCustom').onclick = async () => {
       if(!template.ok)throw new Error('Could not load factory settings.');
       const configured=imageWithRates(bytes,new Uint8Array(await template.arrayBuffer()),rate,scanner);
       await setImage(configured,manifest.name.replace('.bin','-'+(125*(2**rate))+'Hz-scan'+scanner+'.bin'));
-    }else await setImage(bytes, manifest.name);
+    }else await setImage(bytes, manifest.name, inspection);
     status('v0.28 HE30 Pro loaded. Review before flashing. Export your current profiles first if you want to keep them.');
   } catch (error) { state.image = null; state.bytes = null; $('image').textContent = error.message; status(error.message); }
   finally { state.preparing = false; render(); }

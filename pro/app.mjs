@@ -36,20 +36,24 @@ const defaultProfile=()=>({name:'Profile',fn2:Array(36).fill(254),fnLighting:bla
 const offline=Array.from({length:4},(_,i)=>({config:defaults(),profile:{...defaultProfile(),name:'Profile '+(i+1)}}));
 let client=null,config=offline[0].config,profile=offline[0].profile;
 let info={active:0,rate:3,scanMode:0,gamepad:false,mouse:true,names:offline.map(p=>p.profile.name)};
-let status=null,rgb=null,slot=0,layer=0,key=0,page=new URLSearchParams(location.search).get('page')==='gamepad'?'gamepad':'performance',view='quick',busy=false,dirty=false,generation=0,pollPending=false;
+let status=null,rgb=null,slot=0,layer=0,key=0,page=new URLSearchParams(location.search).get('page')==='gamepad'?'gamepad':'overview',view='',busy=false,dirty=false,generation=0,pollPending=false;
 let lightingDraft=null,barDraft=null,paletteEdited=false,lightingLayer=0;
 let lightingArea='keyboard',controllerView='setup',showSwitchAdc=false;
 let advancedKind=null;
-let controller={...defaultGamepad(),mode:1},padState=null,padChoice=null,usbTransition=false;
+let controller={...defaultGamepad(),mode:1},padState=null,padKey=null,padChoice=null,usbTransition=false;
+let stopGamepadTester;
 let autoSaveTimer, recoveryPending=false;
 let selectionOnlyDirty=false;
 let selectedKeys=new Set([key]);
 let selectionAnchor=key;
 let distancePrecision=0,boardGauge=false,syncRapid=false;
+const tuningFields=new Set(['act','hys','disabled','rapid','rtPress','rtRelease','top','bottom']);
+const tuningEdits=new Set();
 let liveTravel=false, travelPanelPosition=null, travelSelectionOnly=true;
 let lastFullStatus=0;
 let lastProfileCheck=0;
-const tuningPage=()=>page==='performance'&&['actuation','rapid'].includes(view);
+const tuningPage=()=>page==='performance'&&view==='tuning';
+const liveTravelPage=()=>page==='performance'&&(view==='tuning'||view==='switches');
 const switchAdcVisible=()=>showSwitchAdc&&page==='performance'&&view==='switches';
 const multiKeyPage=()=>tuningPage()||page==='lighting'&&lightingArea==='keyboard'||page==='keymap'||(page==='performance'&&view==='switches');
 const editTargets=all=>all?KEY_NAMES.map((_,index)=>index):[...selectedKeys];
@@ -160,13 +164,13 @@ async function refresh(isCurrent=()=>true){
     if(!valid())return false;
     if(confirmed!==next.active)continue;
     const switched=next.active!==info.active;
-    if(switched){advancedKind=null;slot=0;rgb=null;}
+    if(switched){advancedKind=null;slot=0;rgb=null;padKey=null;}
     acceptStatus(state,switched);
     info=next;config=nextConfig;profile=nextProfile;
     if(!profile.fnLighting)lightingLayer=0;
     if(nextController)controller=nextController;
     padState=nextPadState;
-    padChoice=fullGamepad()?gamepadActionForKey(controller,key):null;
+    padChoice=padKey===null||!fullGamepad()?null:gamepadActionForKey(controller,padKey);
     lastProfileCheck=lastFullStatus=performance.now();
     return true;
   }
@@ -291,38 +295,39 @@ function boardKey(index, mode){
   const name=KEY_NAMES[index], physical=name==='Grave'?'~':name;
   const tuning=config.keys[index],travel=profile.travel[index];
   const distance=(value,showMillimeters)=>distanceLabel(value,travel,distancePrecision,{showMillimeters});
-  if(mode==='actuation')return {contents:`<b class="pro-key-value">${distance(tuning.actuation,false)}</b>`,title:`${name} · Actuation ${distance(tuning.actuation,true)}`};
-  if(mode==='rapid'){
-    if(!tuning.rapidTrigger)return {contents:'<b class="pro-key-value">—</b>',title:`${name} · Rapid Trigger off`};
-    const {rtPress:press,rtRelease:release}=tuning;
-    const values=press===release?distance(press,false):`<span>${distance(press,false)}</span><span class="pro-key-value-divider" aria-hidden="true">/</span><span>${distance(release,false)}</span>`;
-    return {contents:`<b class="pro-key-value">${values}</b>`,title:`${name} · RT press ${distance(press,true)} · RT release ${distance(release,true)}`};
+  const rt=tuning.rapidTrigger?'<span class="pro-key-rt" title="Rapid Trigger">RT</span>':'';
+  const dz=tuning.topDeadzone||tuning.bottomDeadzone?'<span class="pro-key-dz" title="Dead zones">DZ</span>':'';
+  const advancedKinds=['overview','keymap','tuning'].includes(mode)?[...new Set(profile.actions.filter(action=>actionKeys(action).includes(index)).map(action=>action.kind))]:[];
+  const advanced=advancedKinds.length?`<span class="pro-key-advanced" aria-hidden="true">${advancedKinds.map(kind=>`<b>${FEATURES[kind].symbol}</b>`).join('')}</span>`:'';
+  const advancedLabel=advancedKinds.length?' · '+advancedKinds.map(kind=>FEATURES[kind].symbol).join(', '):'';
+  if(mode==='tuning'){
+    const details=[tuning.rapidTrigger&&`RT press ${distance(tuning.rtPress,true)}, release ${distance(tuning.rtRelease,true)}`,dz&&'Dead zones enabled'].filter(Boolean);
+    return {contents:`<b class="pro-key-value">${distance(tuning.actuation,false)}</b>${rt}${dz}${advanced}`,title:[`${name} · Actuation ${distance(tuning.actuation,true)}`, ...details].join(' · ')+advancedLabel};
   }
   if(mode==='lighting')return {contents:'',title:`${name} LED`};
   const usage=selectedUsage(index);
-  if(mode==='keymap')return {contents:`<b class="pro-key-mapping">${remapKeyLegend(usage)}</b><small class="pro-key-physical">${esc(physical)}</small>`,title:`${name} · ${bindingLabel(usage)}`};
+  if(mode==='keymap')return {contents:`<b class="pro-key-mapping">${remapKeyLegend(usage)}</b><small class="pro-key-physical">${esc(physical)}</small>${advanced}`,title:`${name} · ${bindingLabel(usage)}${advancedLabel}`};
   if(mode==='gamepad'){
     const label=controllerLabel(index);
     return {contents:`<span>${esc(physical)}</span><small class="pro-key-mapping">${esc(label)}</small>`,title:`${name} · ${label||'Unassigned'}`,bound:!!label};
   }
-  const badges=`<span class="pro-key-ap" title="Actuation point">AP ${distance(tuning.actuation,true)}</span>${tuning.rapidTrigger?'<span class="pro-key-rt" title="Rapid Trigger">RT</span>':''}${tuning.topDeadzone||tuning.bottomDeadzone?'<span class="pro-key-dz" title="Dead zones">DZ</span>':''}`;
-  return {contents:`<span>${esc(physical)}</span><small class="pro-key-mapping">${esc(bindingLabel(usage))}</small>${badges}`,title:`${name} · ${bindingLabel(usage)}`};
+  const top=advanced||`<span class="pro-key-ap" title="Actuation point">AP ${distance(tuning.actuation,true)}</span>`;
+  return {contents:`<span>${esc(physical)}</span><small class="pro-key-mapping">${esc(bindingLabel(usage))}</small>${top}${rt}${dz}`,title:`${name} · ${bindingLabel(usage)}${advancedLabel}`};
 }
 function renderBoard(){
   const board=byId('board');
-  board.hidden=page==='firmware'||page==='settings'||page==='diagnostics';
+  board.hidden=['firmware','settings','diagnostics','about'].includes(page);
   if(board.hidden)return;
-  const mode=tuningPage()?view:page;
-  const lightbarOnly=mode==='lighting'&&lightingArea==='bar';
+  const mode=page==='performance'?view:page;
+  const lightbarPreview=mode==='lighting'&&lightingArea==='bar';
   board.dataset.keyView=mode;
-  board.classList.toggle('lightbar-only',lightbarOnly);
   const keyboard=rows.map(row=>'<div class="pro-row">'+row.map(index=>{
-    const selected=multiKeyPage()?selectedKeys.has(index):index===key;
+    const selected=!lightbarPreview&&(mode==='gamepad'&&fullGamepad()?index===padKey:multiKeyPage()?selectedKeys.has(index):index===key);
     const {contents,title,bound}=boardKey(index,mode);
-    return `<button type="button" class="pro-key" data-key="${index}" aria-pressed="${selected}" data-selected="${selected}" data-controller="${!!bound}" style="--key-u:${keyWidths[KEY_NAMES[index]]||1}" aria-label="${esc(title)}" title="${esc(title)}">${contents}<span class="calibration-adc" hidden></span></button>`;
+    return `<button type="button" class="pro-key" data-key="${index}" aria-pressed="${selected}" data-selected="${selected}" data-controller="${!!bound}" ${lightbarPreview?'aria-disabled="true" tabindex="-1"':''} style="--key-u:${keyWidths[KEY_NAMES[index]]||1}" aria-label="${esc(title)}" title="${esc(title)}">${contents}<span class="calibration-adc" hidden></span></button>`;
   }).join('')+'</div>').join('');
   const bar=mode==='lighting'?'<div class="pro-bar" role="img" aria-label="Five lightbar LEDs">'+Array(5).fill('<i></i>').join('')+'</div>':'';
-  board.innerHTML=(lightbarOnly?bar:'<div class="pro-board">'+keyboard+bar+'</div>')+
+  board.innerHTML='<div class="pro-board">'+keyboard+bar+'</div>'+
     (page==='lighting'?'<p id="rgbPreviewStatus" class="rgb-preview-status"></p>':'')+
     (multiKeyPage()?'<div class="pro-selection-toolbar"><span>Drag to select. Shift selects a range. Ctrl/⌘ toggles keys. Alt removes keys.</span><strong>'+esc(selectionLabel())+
       '</strong><button type="button" class="button ghost small" data-action="selectAllKeys">Select all</button><button type="button" class="button ghost small" data-action="invertKeys">Invert</button><button type="button" class="button ghost small" data-action="singleKey">Primary only</button></div>':'');
@@ -330,9 +335,9 @@ function renderBoard(){
 function paintBoard(){
   const board=byId('board');
   const lighting=page==='lighting';
-  const layerPalette=lighting&&lightingLayer?lightingDraft??profile.fnLighting?.[lightingLayer-1]:null;
+  const layerPalette=lighting&&lightingArea==='keyboard'&&lightingLayer?lightingDraft??profile.fnLighting?.[lightingLayer-1]:null;
   const light=layerPalette?{...profile.lighting,mode:2,palette:layerPalette.palette}:lightingDraft??profile.lighting;
-  const frame=lighting&&!lightingLayer&&!lightingDraft?rgb:null;
+  const frame=lighting&&!layerPalette&&!lightingDraft?rgb:null;
   const animation=Math.floor(performance.now()*lightingPreferences().speed/500);
   const preview=byId('rgbPreviewStatus');
   if(preview){
@@ -345,7 +350,8 @@ function paintBoard(){
   const adcVisible=!!client&&!!status?.raw&&(calibrating||switchAdcVisible());
   board.classList.toggle('calibration-active',calibrating);
   board.classList.toggle('show-adc-readings',adcVisible);
-  board.classList.toggle('show-key-gauge',boardGauge&&page!=='lighting');
+  const showGauge=page!=='lighting'&&(boardGauge||liveTravel&&liveTravelPage());
+  board.classList.toggle('show-key-gauge',showGauge);
   for(const element of board.querySelectorAll('[data-key]')){
     const i=Number(element.dataset.key);
     const reading=element.querySelector('.calibration-adc');
@@ -363,7 +369,7 @@ function paintBoard(){
       delete element.dataset.calibrationState;
     }
     element.dataset.pressed=!!status?.pressed[i];
-    if(boardGauge)element.style.setProperty('--depth',(status?.positions[i]||0)/10+'%');
+    if(showGauge)element.style.setProperty('--depth',(status?.positions[i]||0)/10+'%');
     if(lighting){
       const actual=frame?Array.from(frame.subarray(3*i,3*i+3)):previewKeyColor(light,i,animation);
       element.style.setProperty('--key-rgb',color(actual,255/32));
@@ -393,8 +399,17 @@ function paintBoard(){
   const diag=byId('scanStats');
   if(diag)diag.textContent=problem?problem+' Restart the scanner to resume live readings.':
     info.scanHz?info.scanHz.toLocaleString()+' Hz complete 36-key scans · '+(info.scanTicks/144).toFixed(1)+' µs ADC frame · '+(info.scanWorst/144).toFixed(1)+' µs worst ADC frame':'Awaiting a scan measurement';
-  if(byId('rawData'))byId('rawData').textContent=status?.raw?KEY_NAMES.map((k,i)=>k.padEnd(7)+String(status.raw[i]).padStart(5)+' ADC   '+(status.positions[i]/10).toFixed(1)+'%').join('\n'):'';
-  const running=byId('runningRates');
+  // if(byId('rawData'))byId('rawData').textContent=status?.raw?KEY_NAMES.map((k,i)=>k.padEnd(7)+String(status.raw[i]).padStart(5)+' ADC   '+(status.positions[i]/10).toFixed(1)+'%').join('\n'):'';
+  // const running=byId('runningRates');
+  if (byId('rawData')) {
+  byId('rawData').innerHTML = status?.raw
+    ? KEY_NAMES.slice(0, 36).map((k, i) =>
+        `<div class="raw-cell"><b>${esc(k)}</b><span>${esc(String(status.raw[i] ?? ''))} ADC</span><small>${esc(((status.positions?.[i] ?? 0) / 10).toFixed(1))}%</small></div>`
+      ).join('')
+    : '';
+}
+const running=byId('runningRates');
+
   if(running)running.textContent=client
     ? 'Active polling rate cap '+(RATES[info.runningRate]?.toLocaleString()||'—')+' Hz · Scan '+(problem?'check Diagnostics':info.scanHz?info.scanHz.toLocaleString()+' Hz':'measuring')
     : 'Connect the keyboard to read its active rates.';
@@ -402,9 +417,7 @@ function paintBoard(){
   if(pad){const text=controllerStatus();if(pad.textContent!==text)pad.textContent=text;}
 }
 const headings={
-  quick:['Quick Settings','Calibrate the sensors and set up the keyboard.'],
-  actuation:['Actuation Point','Adjust the selected key’s press point, release hysteresis and dead zones.'],
-  rapid:['Rapid Trigger','Set the minimum movement needed to press and release again.'],
+  tuning:['Actuation Tuning','Set actuation, Rapid Trigger and dead zones for the selected keys.'],
   switches:['Magnetic Switches','Assign a switch curve and travel to the selected physical key.'],
   keymap:['Remap','Edit the current onboard profile’s Main, Fn1 and Fn2 layers.'],
   advanced:['Advanced Keys','Configure actions and pairs using physical key positions.'],
@@ -412,7 +425,7 @@ const headings={
   lighting:['RGB Settings','Set the 36-key LEDs and the five-LED lightbar.'],
   settings:['Keyboard Settings','Choose the polling rate, scan rate and USB controller visibility.'],
   profiles:['My Profiles','Four onboard slots, each with its own keymap, tuning, actions, gamepad bindings and lighting.'],
-  overview:['Device Overview','See the active profile and firmware capabilities.'],
+  overview:['Device Overview','Select a key to see its tuning and assignments in the active profile.'],
   diagnostics:['Diagnostics','Monitor complete scan frames and inspect sensor readings.'],
   firmware:['Firmware','Load HE30 Pro firmware using the HE30 recovery page.']
 };
@@ -425,22 +438,21 @@ function controllerStatus(){
   if(status?.adcError)return 'The scanner reported an error. Open Diagnostics to check the keyboard.';
   if(status?.calibrationPhase)return 'Finish or stop calibration to resume controller input.';
   if(status?.startupBaseline===1)return 'Release all keys while the keyboard measures its startup baseline.';
-  if(status&&!status.typingEnabled)return 'Enable typing in Quick Settings to resume key scanning for the controller.';
+  if(status&&!status.typingEnabled)return 'Enable typing in Magnetic Switches to resume controller input.';
   if(!padState.armed)return 'Release the assigned keys to arm controller input.';
   const report=new DataView(padState.report.buffer,padState.report.byteOffset,padState.report.byteLength);
   const axis=offset=>(report.getInt16(offset,true)/32768).toFixed(2);
   return 'Firmware output · Left '+axis(6)+' / '+axis(8)+' · Right '+axis(10)+' / '+axis(12)+
     ' · Triggers '+Math.round(padState.report[4]*100/255)+'% / '+Math.round(padState.report[5]*100/255)+'%';
 }
-function controllerActionSelect(){
-  const groups=[['Left stick',0,4],['Right stick',4,8],['Triggers',8,10],['Buttons',10,20],['D-pad',20,24]];
-  return '<label>Controller action<select id="gamepadBind"><option value="0" '+(padChoice===null?'selected':'')+'>No assignment</option>'+
-    groups.map(([label,start,end])=>'<optgroup label="'+label+'">'+GAMEPAD_ACTIONS.slice(start,end).map((action,index)=>
-      '<option value="'+(start+index+1)+'" '+(padChoice===start+index?'selected':'')+'>'+action.label+'</option>').join('')+'</optgroup>').join('')+'</select></label>';
+function selectGamepadKey(index, choice=index===null?null:gamepadActionForKey(controller,index)){
+  padKey=index;padChoice=choice;
+  if(index!==null)selectKeys([index],'replace',index);
+  render();
 }
 function controllerTuning(){
   if(padChoice===null)return '<p class="hint">Choose a controller action for this physical key. Assigned keys appear in the list.</p>';
-  const depth=(id,label,value)=>travelField(id,label,value,0,10000,'',key,10000);
+  const depth=(id,label,value)=>travelField(id,label,value,0,10000,'',padKey,10000);
   if(padChoice>=10){
     const binding=controller.digital[padChoice-10];
     return grid(depth('padPress','Press depth',binding.press),depth('padRelease','Release depth',binding.release))+
@@ -465,26 +477,26 @@ function renderGamepad(){
     '01_button_a','02_button_b','03_button_x','04_button_y','22_left_bumper','24_right_bumper','06_back','05_start',
     '16_left_stick_press','21_right_stick_press','08_dpad_up','09_dpad_down','10_dpad_left','11_dpad_right'];
   const current=padChoice===null?null:GAMEPAD_ACTIONS[padChoice];
+  const savedAction=padKey===null?null:gamepadActionForKey(controller,padKey);
+  const selection=padKey===null?'<p class="hint">Select a physical key or drag a control onto it.</p>':
+    '<div class="assignment-head"><span>'+esc(KEY_NAMES[padKey])+'</span><div><strong>'+esc(current?.label||(savedAction===null?'Choose a controller action':'Assignment will be removed'))+'</strong><small>Switch travel '+(profile.travel[padKey]/1000).toFixed(3)+' mm estimated</small></div>'+
+    '<button type="button" class="remove-assignment" id="clearPad" '+(savedAction===null||padChoice===null?'disabled':'')+'>Remove assignment</button><button type="button" class="button ghost small" id="deselectPadKey">Deselect key</button></div>';
   return '<div class="gamepad-studio reloaded-gamepad">'+
     '<div id="controllerKeyboardSlot"><div class="keyboard-legend"><span><i class="legend-bound"></i>Assigned</span><span><i class="legend-selected"></i>Selected</span></div></div>'+
-    '<nav class="reloaded-segments" aria-label="Gamepad sections">'+[['setup','Setup'],['configuration','Configuration'],['tester','Gamepad Tester']].map(([id,name])=>`<button type="button" data-controller-view="${id}" aria-pressed="${id===controllerView}">${name}</button>`).join('')+'</nav>'+
+    '<nav class="reloaded-segments gamepad-nav" aria-label="Gamepad sections"><div class="gamepad-tabs">'+[['setup','Setup'],['configuration','Configuration'],['tester','Gamepad Tester']].map(([id,name])=>`<button type="button" data-controller-view="${id}" aria-pressed="${id===controllerView}">${name}</button>`).join('')+'</div><button type="button" class="button primary gamepad-apply" data-action="gamepad">Apply to keyboard</button></nav>'+
     '<div class="reloaded-gamepad-setup" data-controller-panel="setup" '+(controllerView==='setup'?'':'hidden')+'>'+
-    '<section class="usb-device-control"><label class="usb-device-label" for="controllerUSB"><span><strong>Xbox controller device</strong><small>Show or hide the Xbox device in Windows.</small></span><input id="controllerUSB" type="checkbox" role="switch" '+(info.gamepad?'checked':'')+'></label>'+
-    '<p>Changing this briefly reconnects the keyboard over USB. '+(recoverySave()?'The choice applies for this session.':'Save changes to keep this choice after power loss.')+'</p><p id="controllerStatus" class="readout" role="status">'+esc(controllerStatus())+'</p></section>'+
-    '<section class="profilebar"><div class="profile-name"><span>ONBOARD PROFILE</span><strong>'+esc(profile.name)+'</strong></div>'+
-    select('controllerMode','KEYBOARD OUTPUT',GAMEPAD_MODES,controller.mode)+
-    '<label><span>CONTROLLER TYPE</span><strong>Xbox / XInput</strong></label></section>'+
+    '<section class="card gamepad-device"><div class="gamepad-device-top"><div><h2>Xbox controller</h2><p>Changing USB visibility briefly reconnects the keyboard.</p></div>'+check('controllerUSB','Enable Xbox over USB',info.gamepad)+'</div>'+
+    '<div class="gamepad-device-fields"><div><span>Onboard profile</span><strong>'+esc(profile.name)+'</strong></div>'+select('controllerMode','Keyboard output',GAMEPAD_MODES,controller.mode)+'</div>'+
+    '<p id="controllerStatus" class="readout" role="status">'+esc(controllerStatus())+'</p></section>'+
     '<section class="card mapping-card"><div class="card-head"><div><h2>Controller mapping</h2><p>Select a physical key and choose a controller action, or drag an action onto a key.</p></div><span class="pill">'+assigned+' assigned</span></div>'+
-    '<div class="assignment-head"><span>'+esc(KEY_NAMES[key])+'</span><div><strong>'+esc(current?.label||'Choose a controller action')+'</strong><small>Switch travel '+(profile.travel[key]/1000).toFixed(3)+' mm estimated</small></div>'+
-    '<button class="remove-assignment" data-action="clearPad" '+(gamepadActionForKey(controller,key)===null?'disabled':'')+'>Remove assignment</button></div>'+
-    '<div hidden>'+controllerActionSelect()+'</div><div class="control-picker">'+groups.map(([label,start,end])=>'<div class="control-group"><span>'+label+'</span>'+
+    selection+'<div class="control-picker">'+groups.map(([label,start,end])=>'<div class="control-group"><span>'+label+'</span>'+
       GAMEPAD_ACTIONS.slice(start,end).map((action,index)=>{
         const id=start+index,binding=id<10?controller.analog[id]:controller.digital[id-10];
         return '<button type="button" draggable="true" class="control-action '+(padChoice===id?'active':binding.key!==GAMEPAD_NONE?'assigned':'')+'" data-controller-action="'+id+'" aria-pressed="'+(padChoice===id)+'"><img draggable="false" class="controller-icon" src="assets/controller_icons/'+files[id]+'.png" alt="" aria-hidden="true"><span>'+action.label+'</span>'+(binding.key!==GAMEPAD_NONE?'<small>'+esc(KEY_NAMES[binding.key])+'</small>':'')+'</button>';
-      }).join('')+'</div>').join('')+'</div>'+commands(btn('Apply to keyboard','gamepad'))+'</section></div>'+
+      }).join('')+'</div>').join('')+'</div></section></div>'+
     '<div class="reloaded-gamepad-config" data-controller-panel="configuration" '+(controllerView==='configuration'?'':'hidden')+'><section class="card tuning-card"><div class="card-head"><div><h2>Control response</h2><p>'+(current?'Adjust the response across the switch travel.':'Choose a controller action in Setup.')+'</p></div><span class="pill">'+esc(current?.label||'—')+'</span></div>'+
     controllerTuning()+(padChoice!==null&&padChoice<10?controllerCurveGraph():'')+
-    '<div class="commands">'+btn('Apply to keyboard','gamepad')+'</div></section>'+
+    '</section>'+
     '<section class="card stick-behavior-card"><div class="card-head"><div><h2>Stick behavior</h2><p>Choose the gate shape and how opposing keys combine.</p></div></div><div class="stick-settings">'+
     controller.sticks.map((stick,index)=>'<div class="stick-setting"><strong>'+(index?'Right':'Left')+' stick</strong>'+
       select('stickShape'+index,'Gate shape',['Square','Circular'],Number(stick.circular))+
@@ -492,7 +504,14 @@ function renderGamepad(){
       '<div class="setting-policy">'+select('stickOppY'+index,'Vertical opposing keys',GAMEPAD_OPPOSITION,stick.oppositionY)+'</div>'+
       '<div class="setting-deadzone">'+field('stickDeadzone'+index,'Radial dead zone · %',stick.radialDeadzone/100,0,99.99,.01)+'</div></div>').join('')+
     '</div><p class="hint">Tuning and output mode are shared across the four profiles. Each profile keeps its own physical assignments.</p></section></div>'+
-    (controllerView==='tester'?'<section class="card gamepad-tester" id="gamepadTester"><h2>Test Gamepad</h2><p role="status">Press a mapped controller button or move a stick to show input.</p><div class="tester-signals"></div></section>':'')+'</div>';
+    '<section class="card gamepad-tester" id="gamepadTester" data-controller-panel="tester" '+(controllerView==='tester'?'':'hidden')+'><h2>Test Gamepad</h2><p role="status">Press a mapped controller button or move a stick to show input.</p><div class="tester-signals"></div></section></div>';
+}
+function showGamepadView(){
+  const editor=byId('editor');
+  editor.querySelectorAll('[data-controller-view]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.controllerView===controllerView)));
+  editor.querySelectorAll('[data-controller-panel]').forEach(panel=>{panel.hidden=panel.dataset.controllerPanel!==controllerView;});
+  stopGamepadTester?.();
+  stopGamepadTester=controllerView==='tester'?startGamepadTester(byId('gamepadTester')):undefined;
 }
 function controllerCurveGraph(){
   return '<figure class="curve-figure"><svg id="curveGraph" viewBox="0 0 336 176" role="group" aria-label="Analog response curve">'+
@@ -552,7 +571,7 @@ function setLiveTravel(show){
   button.textContent=show?'Hide live press distance':'Live press distance';
   const slot=byId('liveTravelSlot');
   slot.innerHTML=show?liveTravelPanel():'';
-  if(!show)return;
+  if(!show){paintBoard();return;}
   const panel=slot.firstElementChild;
   const scope=byId('liveTravelSelectionOnly');
   scope.checked=travelSelectionOnly;
@@ -565,8 +584,9 @@ function setLiveTravel(show){
     onMove:position=>{travelPanelPosition=position;},
     onClose:()=>{setLiveTravel(false);button.focus();}
   });
-  paintTravelMonitor();
+  paintBoard();
 }
+const liveTravelButton=()=>'<button type="button" id="livePressDistanceToggle" class="button ghost live-press-toggle" aria-pressed="false">Live press distance</button>';
 function tuningRange(id,label,value,min,max,step,hint=''){
   return '<div class="tuning-distance"><label for="'+id+'">'+label+'</label>'+
     '<div class="tuning-range-inputs"><input type="range" data-distance-for="'+id+'" aria-label="'+label+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+value+'">'+
@@ -587,28 +607,26 @@ function tuningToggle(id,label,hint,checked){
   return '<label class="switch-row"><span><b>'+label+'</b><small>'+hint+'</small></span>'+
     '<input id="'+id+'" class="toggle" type="checkbox" '+(checked?'checked':'')+'></label>';
 }
-function tuning(rapid){
+function tuning(){
   const k=config.keys[key],travel=profile.travel[key]/1000;
-  const main=rapid
-    ? tuningToggle('rapid','Rapid Trigger','Reactuate and reset based on switch movement.',k.rapidTrigger)+
-      check('syncRapid','Sync RT press and release',syncRapid)+
-      '<div class="rt-settings">'+travelField('rtPress','RT press',k.rtPress,5,1000,'Downstroke movement required to reactuate.')+
-      travelField('rtRelease','RT release',syncRapid?k.rtPress:k.rtRelease,5,1000,'Upstroke movement required to reset.')+'</div>'
-    : travelField('act','Actuation distance',k.actuation,10,990,'Depth of the first actuation.')+
-      travelField('hys','Release hysteresis',k.hysteresis,1,500,'Travel back toward the top required to release.')+
-      tuningToggle('disabled','Disable selected keys','Suppress input from these physical keys.',k.disabled);
+  const actuation=travelField('act','Actuation distance',k.actuation,10,990,'Depth of the first actuation.')+
+    tuningToggle('disabled','Disable selected keys','Suppress input from these physical keys.',k.disabled)+
+    '<details class="tuning-release"><summary>Release gap</summary>'+travelField('hys','Release gap',k.hysteresis,1,500,
+      'With Rapid Trigger off, the key releases this far above its actuation point. This helps prevent repeated input near the threshold.')+'</details>';
+  const rapid=tuningToggle('rapid','Enable Rapid Trigger','Reactuate and reset based on switch movement.',k.rapidTrigger)+
+    check('syncRapid','Sync RT press and release',syncRapid)+
+    '<div class="rt-settings">'+travelField('rtPress','RT press',k.rtPress,5,1000,'Downstroke movement required to reactuate.')+
+    travelField('rtRelease','RT release',syncRapid?k.rtPress:k.rtRelease,5,1000,'Upstroke movement required to reset.')+'</div>';
   const zones='<div class="tuning-fields">'+
     travelField('top','Top dead zone',k.topDeadzone*10,0,400,'Ignored movement near the top.')+
     travelField('bottom','Bottom dead zone',k.bottomDeadzone*10,0,400,'Ignored movement near full travel.')+'</div>'+
     (profileKeys()?'':'<p class="hint">This firmware stores dead zones in 1% increments.</p>');
-  return '<section class="performance-tuning"><div class="panel-head"><div><h2>'+(rapid?'Rapid Trigger tuning':'Actuation tuning')+
-    '</h2></div><button type="button" id="livePressDistanceToggle" class="button ghost live-press-toggle" aria-pressed="false">Live press distance</button></div>'+
-    '<div class="tuning-preferences">'+tuningPreferences()+'</div><div class="selected-key-card"><b>'+esc(KEY_NAMES[key])+'</b><span>'+esc(selectionLabel())+' selected<small>'+
+  const columns=[['Actuation',actuation],['Rapid Trigger',rapid],['Deadzone',zones]];
+  return '<section class="performance-tuning"><div class="tuning-header">'+select('distancePrecision','Distance resolution',DISTANCE_MODES,distancePrecision)+liveTravelButton()+'</div>'+
+    '<div class="selected-key-card"><b>'+esc(KEY_NAMES[key])+'</b><span>'+esc(selectionLabel())+' selected<small>'+
     travel.toFixed(3)+' mm switch travel</small></span></div>'+
-    '<div class="actuation-tuning-columns"><section class="tuning-column"><div class="tuning-column-head"><h3>'+(rapid?'Movement sensitivity':'Actuation & release')+
-    '</h3></div>'+main+'</section><section class="tuning-column"><div class="tuning-column-head"><h3>Dead zones</h3></div>'+
-    (rapid?'<p>Dead zones apply to both actuation and Rapid Trigger.</p>':'')+zones+'</section></div>'+
-    commands(btn('Apply to selected keys',rapid?'rapid':'tune'),btn('Copy tuning to every key',rapid?'rapidAll':'tuneAll'))+
+    '<div class="actuation-tuning-columns">'+columns.map(([name,content])=>`<section class="tuning-column"><h3>${name}</h3>${content}</section>`).join('')+'</div>'+
+    commands(btn('Apply to selected keys','tune'),btn('Copy tuning to every key','tuneAll'))+
     '<div id="liveTravelSlot"></div></section>';
 }
 const scanModes=['Compatibility','DMA balanced','DMA fast'];
@@ -667,22 +685,47 @@ function paintRuleTravel(){
   const output=byId('ruleTravelStage');
   if(output.textContent!==label)output.textContent=label;
 }
-function renderEditor(which){
-  const calibrating=!!status?.calibrationPhase;
-  const calibrationLock=calibrating?'<p>Calibration is in progress. Finish it in Quick Settings or stop it here to change scanner and polling settings.</p>'+commands(btn('Stop calibration','abort')):'';
-  if(which==='quick')return '<h2>Switch calibration</h2><p id="calState" aria-live="polite"></p><progress id="calProgress" max="36" value="0"></progress>'+
+function renderCalibration(calibrating){
+  return '<section class="switch-calibration"><h2>Switch calibration</h2><p id="calState" aria-live="polite"></p><progress id="calProgress" max="36" value="0"></progress>'+
     '<div class="commands">'+btn('Begin calibration','begin',!client||!!status?.calibrationPhase)+'<button id="finish" class="button ghost" data-action="finish" disabled>Finish calibration</button>'+btn('Abort','abort',!client||!status?.calibrationPhase)+
     btn(status?.typingEnabled?'Disable typing':'Enable typing',status?.typingEnabled?'disable':'enable',!client||calibrating)+
-    btn('Restart scanner','retry',!client||calibrating)+'</div><p>'+(partialCalibration()?'Red means uncalibrated, green means previously calibrated, and blue means captured in this session. Finish updates the blue keys.':'Begin with all keys released. The keyboard preview shows live ADC readings and highlights each key once its travel is measured.')+'</p>';
-  if(which==='actuation'||which==='rapid')return tuning(which==='rapid');
+    btn('Restart scanner','retry',!client||calibrating)+'</div><p>'+(partialCalibration()?'Red means uncalibrated, green means previously calibrated, and blue means captured in this session. Finish updates the blue keys.':'Begin with all keys released. The keyboard preview shows live ADC readings and highlights each key once its travel is measured.')+'</p></section>';
+}
+function renderDeviceOverview(){
+  const settings=config.keys[key],travel=profile.travel[key];
+  const distance=value=>distanceLabel(value,travel,distancePrecision);
+  const details=entries=>'<dl>'+entries.map(([label,value])=>`<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join('')+'</dl>';
+  const rules=profile.actions.filter(action=>actionKeys(action).includes(key));
+  const advanced=rules.map(rule=>{
+    const feature=FEATURES[rule.kind];
+    const keys=actionKeys(rule).map(index=>KEY_NAMES[index]).join(' + ');
+    const outputs=feature.outputs?.flatMap((label,index)=>rule.usage[index]?[[label,bindingLabel(rule.usage[index])]]:[])??[];
+    return '<li><strong>'+esc(feature.symbol)+'</strong> · '+esc(keys)+details(outputs)+'</li>';
+  }).join('');
+  const gamepad=controllerLabel(key);
+  return '<div class="overview-device"><strong>Epomaker HE30</strong><p>'+(client?esc(client.transport.device.productName)+' connected':'Offline workspace')+' · '+esc(profile.name)+' · 36 Hall sensors</p>'+
+    (client?'<p id="keyboardRollover"></p>':'')+'<p id="scanStats"></p></div>'+
+    '<section class="overview-selection"><h2>'+esc(KEY_NAMES[key])+'</h2><div class="overview-key-details">'+
+    '<section><h3>Actuation Tuning</h3>'+details([
+      ['Actuation',distance(settings.actuation)],['Release gap',distance(settings.hysteresis)],['Key input',settings.disabled?'Disabled':'Enabled'],
+      ['Rapid Trigger',settings.rapidTrigger?'Enabled':'Off'],['RT press',distance(settings.rtPress)],['RT release',distance(settings.rtRelease)],
+      ['Top deadzone',distance(settings.topDeadzone*10)],['Bottom deadzone',distance(settings.bottomDeadzone*10)]
+    ])+'</section><section><h3>Remap</h3>'+details([['Main',bindingLabel(settings.normalUsage)],['Fn1',bindingLabel(settings.fnUsage)],['Fn2',bindingLabel(profile.fn2[key])]])+'</section>'+
+    '<section><h3>Advanced Keys</h3>'+(advanced?'<ul>'+advanced+'</ul>':'<p>No advanced rules</p>')+'<h3>Gamepad</h3><p>'+esc(gamepad||'Unassigned')+'</p></section></div></section>';
+}
+function renderEditor(which){
+  const calibrating=!!status?.calibrationPhase;
+  const calibrationLock=calibrating?'<p>Calibration is in progress. Finish it in Magnetic Switches or stop it here to change scanner and polling settings.</p>'+commands(btn('Stop calibration','abort')):'';
+  if(which==='about')return '<iframe class="about-desktop" src="about.html" title="About me"></iframe>';
+  if(which==='tuning')return tuning();
   if(which==='keymap')return renderRemap(remapOptions());
   if(which==='switches'){
     const chosen=catalog.findIndex(x=>x.coefficient===profile.coefficient[key]&&x.travel===profile.travel[key]);
-    return '<div class="switches-header"><h2>'+esc(KEY_NAMES[key])+'</h2>'+check('showSwitchAdc','Show raw ADC on keys',showSwitchAdc)+'</div>'+
+    return '<div class="switches-header"><h2>'+esc(KEY_NAMES[key])+'</h2>'+check('showSwitchAdc','Show raw ADC on keys',showSwitchAdc)+liveTravelButton()+'</div>'+
       (showSwitchAdc&&!client?'<p class="hint">Connect the keyboard to read raw ADC values.</p>':'')+grid(select('switchModel','Switch',catalog.map(x=>x.brand+' · '+x.name),Math.max(0,chosen)),
       field('travel','Nominal travel · mm',profile.travel[key]/1000,.5,6,distancePrecision===0?.01:.005),field('coefficient','Hall curve coefficient',profile.coefficient[key],0,65535))+
       commands(btn('Apply to selected keys','switch'),btn('Apply to all keys','switchAll'))+
-      '<p>Zuoya fits and AE64 catalog entries are starting curves. Calibrate the installed switches. Displayed millimeters are estimates.</p>';
+      '<p>Zuoya fits and AE64 catalog entries are starting curves. Calibrate the installed switches. Displayed millimeters are estimates.</p>'+renderCalibration(calibrating)+'<div id="liveTravelSlot"></div>';
   }
   if(which==='lighting'){
     const light=profile.lighting;
@@ -759,11 +802,7 @@ function renderEditor(which){
       ],info.scanTrial))+commands(btn('Apply ADC experiment','scanTrial',!!status?.calibrationPhase))+
       '<p>Experiments are temporary. Compare the measured scan rate and raw ADC values below.</p>':'')+
     '<p id="travelReading"></p><pre id="rawData"></pre>';
-  return '<h2>Epomaker HE30</h2><p>'+(client?client.transport.device.productName+' connected':'Offline workspace')+' · 36 Hall sensors · 4 onboard profiles · 3 layers</p>'+
-    '<p>Current profile '+esc(profile.name)+'. USB gamepad '+(info.gamepadAttached?'enabled':'disabled')+'.</p>'+
-    (client?'<p id="keyboardRollover"></p>':'')+
-    '<div class="controller-selected"><h3>Selected key · '+esc(KEY_NAMES[key])+'</h3><p>Keyboard '+esc(bindingLabel(selectedUsage(key)))+
-    ' · Controller '+esc(controllerLabel(key)||'Unassigned')+'</p></div><p id="scanStats"></p>'+commands(btn('Calibration','quick'));
+  return renderDeviceOverview();
 }
 function paintSaveState(){
   byId('save').disabled=!client||busy||usbTransition||recoveryPending||!dirty||!!status?.calibrationPhase;
@@ -775,8 +814,11 @@ function render(){
   const [title,description]=headings[which]||headings.overview;
   byId('pageTitle').innerHTML='<h1>'+title+'</h1><p>'+description+'</p>';
   lightingDraft=barDraft=null;paletteEdited=false;
+  tuningEdits.clear();
   if(page!=='lighting')rgb=null;
   const board=byId('board');
+  stopGamepadTester?.();
+  stopGamepadTester=undefined;
   board.ondragover=board.ondrop=null;
   byId('editor').before(board);
   byId('editor').innerHTML=renderEditor(which);
@@ -800,10 +842,9 @@ function render(){
   paintBoard();
   byId('ruleTravel')?.addEventListener('toggle',paintRuleTravel);
   if(byId('controllerKeyboardSlot'))byId('controllerKeyboardSlot').prepend(board);
-  if(which==='gamepad'&&fullGamepad())bindGamepadDrag(board);
-  startGamepadTester(byId('gamepadTester'));
+  if(which==='gamepad'&&fullGamepad()){bindGamepadDrag(board);showGamepadView();}
   bindControllerCurve();
-  if(tuningPage())setLiveTravel(liveTravel);
+  if(liveTravelPage())setLiveTravel(liveTravel);
   if(which==='keymap'){
     byId('editor').querySelector('.remap-board').append(byId('board'));
     bindRemap(remapOptions());
@@ -877,15 +918,7 @@ function bindGamepadDrag(board){
     const value=event.dataTransfer.getData(type);
     if(!/^\d{1,2}$/.test(value)||Number(value)>=GAMEPAD_ACTIONS.length)return;
     event.preventDefault();
-    run(async()=>{
-      await requireActiveProfile();
-      selectKeys([Number(target.dataset.key)],'replace',Number(target.dataset.key));
-      const next=assignGamepad(controller,key,Number(value));
-      controller=client?await client.applyGamepad(next):next;
-      profile.gamepad=controllerBindings(controller);
-      padChoice=Number(value);
-      mark();
-    });
+    selectGamepadKey(Number(target.dataset.key),Number(value));
   };
 }
 async function writeRule(index,rule){
@@ -907,19 +940,23 @@ const actions={
     if(layer<2)await editConfig(next=>{next.keys[key][layer?'fnUsage':'normalUsage']=code;});
     else{if(client)await client.fn2(key,code);profile.fn2[key]=code;mark();}
   },
-  async tune(all,rapid){
-    const input=rapid?['rtPress','rtRelease']:['act','hys'];
-    const requested=input.map(travelValue);
-    if(rapid&&syncRapid)requested[1]=requested[0];
-    const top=travelValue('top'),bottom=travelValue('bottom');
-    const flag=checkbox(rapid?'rapid':'disabled');
+  async tune(all){
+    const fields=all?tuningFields:tuningEdits;
+    if(!fields.size)return;
+    const requested=new Map([...fields].map(id=>[id,['rapid','disabled'].includes(id)?checkbox(id):travelValue(id)]));
+    if(syncRapid&&requested.has('rtRelease'))requested.set('rtRelease',travelValue('rtPress'));
     await editConfig(next=>{
       for(const i of editTargets(all)){
         const k=next.keys[i],norm=(n,minimum,maximum)=>storedDistance(n,profile.travel[i],distancePrecision,minimum,maximum);
         const zone=value=>profileKeys()?norm(value,0,400)/10:Math.round(norm(value,0,400)/10);
-        Object.assign(k,{topDeadzone:zone(top),bottomDeadzone:zone(bottom)});
-        if(rapid) Object.assign(k,{rtPress:norm(requested[0],5,1000),rtRelease:norm(requested[1],5,1000),rapidTrigger:flag});
-        else Object.assign(k,{actuation:norm(requested[0],10,990),hysteresis:norm(requested[1],1,500),disabled:flag});
+        if(requested.has('act'))k.actuation=norm(requested.get('act'),10,990);
+        if(requested.has('hys'))k.hysteresis=norm(requested.get('hys'),1,500);
+        if(requested.has('disabled'))k.disabled=requested.get('disabled');
+        if(requested.has('rapid'))k.rapidTrigger=requested.get('rapid');
+        if(requested.has('rtPress'))k.rtPress=norm(requested.get('rtPress'),5,1000);
+        if(requested.has('rtRelease'))k.rtRelease=norm(requested.get('rtRelease'),5,1000);
+        if(requested.has('top'))k.topDeadzone=zone(requested.get('top'));
+        if(requested.has('bottom'))k.bottomDeadzone=zone(requested.get('bottom'));
       }
     });
   },
@@ -971,15 +1008,15 @@ const actions={
       await client.mapping(key,binding);
       profile.gamepad[key]=binding;mark();return;
     }
-    const choice=values('gamepadBind')-1;
-    const next=assignGamepad(controller,key,choice<0?null:choice);
+    const choice=padChoice;
+    const next=padKey===null?structuredClone(controller):assignGamepad(controller,padKey,choice);
     next.mode=values('controllerMode');
     for(let i=0;i<2;i++)Object.assign(next.sticks[i],{
       circular:!!values('stickShape'+i),radialDeadzone:Math.round(num('stickDeadzone'+i,0,99.99)*100),
       oppositionX:values('stickOppX'+i),oppositionY:values('stickOppY'+i)
     });
-    const normalized=id=>storedDistance(travelValue(id),profile.travel[key],distancePrecision,0,10000,10000);
-    if(choice>=0&&choice<10){
+    const normalized=id=>storedDistance(travelValue(id),profile.travel[padKey],distancePrecision,0,10000,10000);
+    if(choice!==null&&choice<10){
       const binding=next.analog[choice];
       binding.start=normalized('padStart');binding.end=normalized('padEnd');
       binding.curve={x:[],y:[]};
@@ -993,15 +1030,9 @@ const actions={
     encodeGamepad(next);
     controller=client?await client.applyGamepad(next):next;
     profile.gamepad=controllerBindings(controller);
-    padChoice=gamepadActionForKey(controller,key);
+    padChoice=padKey===null?null:gamepadActionForKey(controller,padKey);
     if(client)padState=await client.gamepadStatus();
     mark();
-  },
-  async clearPad(){
-    await requireActiveProfile();
-    const next=assignGamepad(controller,key,null);
-    controller=client?await client.applyGamepad(next):next;
-    profile.gamepad=controllerBindings(controller);padChoice=null;mark();
   },
   async applyRates(active,before,rate,scanMode,gamepad,scope='both'){
     const changed=before.rate!==rate||before.scanMode!==scanMode||before.gamepad!==gamepad;
@@ -1285,8 +1316,7 @@ const actionMap={
   selectAllKeys:()=>selectKeys(visualKeyOrder),
   invertKeys:()=>selectKeys(visualKeyOrder,'toggle'),
   singleKey:()=>{selectionAnchor=key;selectKeys([key]);},
-  bind:actions.bind,tune:()=>actions.tune(false,false),tuneAll:()=>actions.tune(true,false),
-  rapid:()=>actions.tune(false,true),rapidAll:()=>actions.tune(true,true),
+  bind:actions.bind,tune:()=>actions.tune(false),tuneAll:()=>actions.tune(true),
   switch:()=>actions.switch(false),switchAll:()=>actions.switch(true),rule:actions.rule,rgb:()=>actions.rgb(),rgbBar:()=>actions.rgb('bar'),gamepad:actions.gamepad,clearPad:actions.clearPad,
   rateImage:()=>{location.assign('../flasher/?polling='+values('polling')+'&scanner='+values('scan'));},
   device:actions.device,sessionRates:()=>actions.device(false),applyPolling:()=>actions.device(false,'polling'),applyScanner:()=>actions.device(false,'scanner'),
@@ -1298,7 +1328,7 @@ const actionMap={
   recovery:recover,quick:()=>{page='performance';view='quick';},settings:()=>{page='settings';view='settings';}
 };
 document.addEventListener('click',e=>{
-  const el=e.target.closest('button');if(!el||busy||el.disabled)return;
+  const el=e.target.closest('button');if(!el||busy||el.disabled||el.getAttribute('aria-disabled')==='true')return;
   if(el.dataset.page){
     page=el.dataset.page;view=el.dataset.view||'quick';
     if(!multiKeyPage()){selectedKeys=new Set([key]);selectionAnchor=key;}
@@ -1379,9 +1409,11 @@ byId('editor').addEventListener('input',event=>{
     if(slider)slider.value=input.value;
   }
   const rtField=input.dataset.distanceFor||input.id;
+  if(tuningPage()&&tuningFields.has(rtField))tuningEdits.add(rtField);
   if(rtField==='depth0'||rtField==='depth1')paintRuleTravel();
   if(syncRapid&&['rtPress','rtRelease'].includes(rtField)){
     const other=rtField==='rtPress'?'rtRelease':'rtPress';
+    tuningEdits.add(other);
     byId(other).value=input.value;
     byId('editor').querySelector('[data-distance-for="'+other+'"]').value=input.value;
   }
@@ -1493,13 +1525,13 @@ window.addEventListener('pagehide',()=>client?.transport.close().catch(()=>{}));
 async function poll(){
   const active=client,stamp=generation,pageAtStart=page,viewAtStart=view;
   const start=performance.now();
-  const fast=!!active&&(tuningPage()&&liveTravel||byId('ruleTravel')?.open||boardGauge&&!byId('board').hidden&&page!=='lighting')&&!document.hidden;
+  const fast=!!active&&(liveTravelPage()&&liveTravel||byId('ruleTravel')?.open||boardGauge&&!byId('board').hidden&&page!=='lighting')&&!document.hidden;
   const lighting=page==='lighting'&&!document.hidden;
   if(active&&!document.hidden&&!active.transport.closed&&!busy&&!pollPending&&!recoveryPending&&!usbTransition){
     pollPending=true;
     const current=()=>stamp===generation&&client===active&&!busy&&page===pageAtStart&&view===viewAtStart;
     try{
-      const full=switchAdcVisible()||(!fast&&!lighting)||!status||start-lastFullStatus>=(lighting?200:1000);
+      const full=(!fast&&!lighting)||!status||start-lastFullStatus>=(switchAdcVisible()?100:lighting?200:1000);
       const next=full?await active.foundation.readStatus():fast?await active.foundation.readTravel():null;
       const extra=full&&current()&&(['diagnostics','overview','settings'].includes(page)||lighting&&active.supportsDesktopKeys)?await active.capabilities():null;
       const checkProfile=full||start-lastProfileCheck>=200;
@@ -1542,9 +1574,9 @@ async function poll(){
     }catch(error){if(current())await reportDeviceError(error);}
     finally{pollPending=false;}
   }else if(lighting&&!busy)paintBoard();
-  const live=!!client&&(tuningPage()&&liveTravel||byId('ruleTravel')?.open||boardGauge&&!byId('board').hidden&&page!=='lighting')&&!document.hidden;
+  const live=!!client&&(liveTravelPage()&&liveTravel||byId('ruleTravel')?.open||boardGauge&&!byId('board').hidden&&page!=='lighting')&&!document.hidden;
   const calibrating=!!client&&page==='performance'&&view==='quick'&&!!status?.calibrationPhase&&!document.hidden;
-  const interval=switchAdcVisible()&&client&&!document.hidden?100:live?1000/60:page==='lighting'&&!document.hidden?1000/30:calibrating?50:200;
+  const interval=live?1000/60:switchAdcVisible()&&client&&!document.hidden?100:page==='lighting'&&!document.hidden?1000/30:calibrating?50:200;
   setTimeout(poll,Math.max(4,interval-(performance.now()-start)));
 }
 for(const label of [...USAGE_NAMES.values(),'Fn1','Fn2']){

@@ -7,9 +7,10 @@ export function startGamepadTester(panel){
   const devices=panel.querySelector('.tester-signals');
   const idle='Press a mapped controller button or move a stick to show input.';
   let previous='';
+  let frame;
 
   function paint(){
-    if(!panel.isConnected)return;
+    if(!panel.isConnected||panel.hidden)return;
     let pads;
     try{pads=Array.from(navigator.getGamepads()).filter(pad=>pad?.connected);}
     catch{status.textContent='The browser does not expose controller input on this page.';return;}
@@ -32,7 +33,8 @@ export function startGamepadTester(panel){
         return section;
       }));
     }
-    requestAnimationFrame(paint);
+    frame=requestAnimationFrame(paint);
   }
-  requestAnimationFrame(paint);
+  frame=requestAnimationFrame(paint);
+  return ()=>cancelAnimationFrame(frame);
 }

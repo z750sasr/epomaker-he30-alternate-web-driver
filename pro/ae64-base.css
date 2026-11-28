@@ -310,7 +310,7 @@ button { color: inherit; }
 .tuning-column-head { display: flex; align-items: start; gap: 10px; }
 .tuning-column-head > span { display: grid; place-items: center; width: 29px; height: 29px; flex: none; border: 1px solid color-mix(in srgb, var(--mint) 35%, var(--line)); border-radius: 8px; color: var(--mint); font: 850 9px/1 ui-monospace, SFMono-Regular, Consolas, monospace; }
 .tuning-column-head p { margin: 4px 0 0; font-size: 12px; }
-.tuning-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.tuning-fields { gap: 12px; }
 .actuation-distance-field { grid-template-columns: minmax(0, 1fr); }
 .rt-settings { display: grid; gap: 12px; padding-top: 3px; border-top: 1px solid var(--line-soft); }
 .independent-rt-toggle { padding-block: 10px; }
@@ -1399,4 +1399,21 @@ body { background: radial-gradient(circle at 88% 2%, var(--body-glow) 0, transpa
   .workspace > .sidebar :is(.sidebar-profile, .sidebar-preferences) { margin: 0; }
   .workspace > .sidebar .sidebar-note { display: none; }
   .workspace > .sidebar + .work-area .layout-board .keyboard-wrap { padding-inline: 5px; }
+}
+
+#rawData {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+#rawData .raw-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  min-width: 0;
+  border: 1px solid var(--control-border);
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
 }

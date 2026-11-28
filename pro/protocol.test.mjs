@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
-import {HIDTransport,inspectImage} from '../flasher/protocol.mjs';
+import {HIDTransport} from '../flasher/protocol.mjs';
 import {ProDevice,actionBytes,bindingCode} from './protocol.mjs';
-const base=new URL('../firmware/custom/he30-v0.9/',import.meta.url);
-const manifest=JSON.parse(readFileSync(new URL('manifest.json',base),'utf8'));
-const fixture=JSON.parse(readFileSync(new URL('protocol-fixtures.json',base),'utf8'));
+const fixtureFile=new URL('../tests/fixtures/he30-v0.9.json',import.meta.url);
+const fixture=JSON.parse(readFileSync(fixtureFile,'utf8'));
 const livePixels=new Uint8Array(123);
 for(const row of fixture.fixtures){
   const reply=Buffer.from(row.response,'hex'),request=Buffer.from(row.request,'hex');
@@ -41,14 +40,7 @@ class Device extends EventTarget{
     this.dispatchEvent(event);
   }
 }
-test('H3K09 firmware identity and WebHID clients match compiled status and profile bytes',async()=>{
-  const image=new Uint8Array(readFileSync(new URL(manifest.name,base)));
-  const check=await inspectImage(image);
-  assert.equal(check.sha256,manifest.sha256);
-  assert.equal(check.sha256,fixture.sha256);
-  assert.equal(check.diagnosticProduct,'H3K09');
-  assert.equal(check.identities[0].release,0x0900);
-  assert.equal(check.experimental,true);
+test('H3K09 WebHID clients match compiled status and profile bytes',async()=>{
   const transport=new HIDTransport(new Device());
   await transport.open();
   const pro=new ProDevice(transport);
@@ -66,15 +58,9 @@ test('H3K09 firmware identity and WebHID clients match compiled status and profi
   assert.ok(transport.device.sent.every(p=>p[2]<=1||p[1]===0xd1&&p[2]===8));
   await transport.close();
 });
-test('H3K20 identity and profile/key capabilities match the v0.20 build',async()=>{
-  const release=new URL('../firmware/custom/he30-v0.20/',import.meta.url);
-  const build=JSON.parse(readFileSync(new URL('manifest.json',release),'utf8'));
-  const replies=JSON.parse(readFileSync(new URL('protocol-fixtures.json',release),'utf8'));
-  const image=await inspectImage(new Uint8Array(readFileSync(new URL(build.name,release))));
-  assert.equal(image.sha256,build.sha256);
-  assert.equal(image.sha256,replies.sha256);
-  assert.equal(image.diagnosticProduct,'H3K20');
-  assert.equal(image.identities[0].release,0x2000);
+test('H3K20 profile-key capabilities match the v0.20 fixtures',async()=>{
+  const release=new URL('../tests/fixtures/he30-v0.20.json',import.meta.url);
+  const replies=JSON.parse(readFileSync(release,'utf8'));
   const transport=new HIDTransport(new Device(replies.fixtures,'H3K20'));
   await transport.open();
   try{
@@ -87,15 +73,9 @@ test('H3K20 identity and profile/key capabilities match the v0.20 build',async()
     assert.throws(()=>legacy.fn2(32,0xf3),/require HE30 Pro v0.20/);
   }finally{await transport.close();}
 });
-test('H3K21 image attests the Pro, gamepad and RGB protocols',async()=>{
-  const release=new URL('../firmware/custom/he30-v0.21/',import.meta.url);
-  const build=JSON.parse(readFileSync(new URL('manifest.json',release),'utf8'));
-  const replies=JSON.parse(readFileSync(new URL('protocol-fixtures.json',release),'utf8'));
-  const image=await inspectImage(new Uint8Array(readFileSync(new URL(build.name,release))));
-  assert.equal(image.sha256,build.sha256);
-  assert.equal(image.sha256,replies.sha256);
-  assert.equal(image.diagnosticProduct,'H3K21');
-  assert.equal(image.identities[0].release,0x2100);
+test('H3K21 fixtures attest the Pro, gamepad and RGB protocols',async()=>{
+  const release=new URL('../tests/fixtures/he30-v0.21.json',import.meta.url);
+  const replies=JSON.parse(readFileSync(release,'utf8'));
   const transport=new HIDTransport(new Device(replies.fixtures,'H3K21'));
   await transport.open();
   try{

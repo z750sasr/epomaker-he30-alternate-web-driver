@@ -1,6 +1,6 @@
 # Epomaker HE30 failed-startup investigation — November 19, 2026
 
-**Subsequent result:** the owner flashed v0.3 and supplied H3B03/H3B1 status at stage 0x30. The reduced USB-only application now runs. This supersedes the earlier current-state statement below; v0.2/v0.2b still failed as recorded. See [v0.3 hardware evidence](../firmware/custom/he30-v0.3/hardware-result.json). The cause of the older failures and the skipped scan/RGB/settings paths remain unresolved.
+**Subsequent result:** the owner flashed v0.3 and supplied H3B03/H3B1 status at stage 0x30. The reduced USB-only application now runs. This supersedes the earlier current-state statement below; v0.2/v0.2b still failed as recorded. See [v0.3 hardware evidence](https://github.com/z750sasr/epomaker-he30-alternate-web-driver/blob/893e4ea30ba10d7f08e611f7f406d8371944e085/firmware/custom/he30-v0.3/hardware-result.json). The cause of the older failures and the skipped scan/RGB/settings paths remain unresolved.
 
 ## Result
 

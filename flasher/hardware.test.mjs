@@ -1,11 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {webcrypto} from 'node:crypto';
 import {HIDTransport,inspectImage,readHardwareSnapshot,runHardwareTest} from './protocol.mjs';
-const base=new URL('../firmware/custom/he30-v0.4/',import.meta.url);
-const manifest=JSON.parse(readFileSync(new URL('manifest.json',base),'utf8'));
-const fixtures=JSON.parse(readFileSync(new URL('protocol-fixtures.json',base),'utf8'));
+const fixtureFile=new URL('../tests/fixtures/he30-v0.4.json',import.meta.url);
+const fixtures=JSON.parse(readFileSync(fixtureFile,'utf8'));
 export class HardwareDevice extends EventTarget {
   constructor(){super();this.vendorId=0x19f5;this.productId=0xfb4c;this.productName='H3M04';this.phase='boot';this.sent=[];this.collections=[{usagePage:1,usage:0,outputReports:[{reportId:0,items:[{reportSize:8,reportCount:64}]}]}];}
   async open(){this.opened=true;}async close(){this.opened=false;}
@@ -29,10 +27,7 @@ export class HardwareDevice extends EventTarget {
     const event=new Event('inputreport');event.reportId=id;event.data=new DataView(response.buffer);this.dispatchEvent(event);
   }
 }
-test('v0.4 identity remains experimental and browser API decodes executed firmware fixtures',async()=>{
-  const info=await inspectImage(new Uint8Array(readFileSync(new URL(manifest.name,base))),webcrypto);
-  assert.equal(info.sha256,manifest.sha256);assert.equal(fixtures.sha256,manifest.sha256);
-  assert.equal(info.diagnosticProduct,'H3M04');assert.equal(info.identities[0].release,0x0400);assert.equal(info.experimental,true);
+test('browser API decodes v0.4 compiled response fixtures',async()=>{
   const d=new HardwareDevice(),t=new HIDTransport(d);await t.open();
   const initial=await readHardwareSnapshot(t);assert.equal(initial.mode,0);assert.equal(initial.signature,'H3M1');assert.ok(d.sent.every(b=>b[1]===0xdb));
   assert.equal((await runHardwareTest(t,1)).error,0);const passive=await readHardwareSnapshot(t);

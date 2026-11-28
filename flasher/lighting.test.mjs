@@ -1,13 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {webcrypto} from 'node:crypto';
-import {HIDTransport,inspectImage} from './protocol.mjs';
+import {HIDTransport} from './protocol.mjs';
 import {FoundationClient,KEY_NAMES} from './keyboard-protocol.mjs';
 import {LightingClient,decodeLighting,encodeLighting,decodeLightingStatus,LED_ORDER,LED_TO_KEY,exportLighting,importLighting} from './lighting-protocol.mjs';
 import {createLightingUI} from './lighting-ui.mjs';
-const base=new URL('../firmware/custom/he30-v0.6/',import.meta.url);
-const manifest=JSON.parse(readFileSync(new URL('manifest.json',base),'utf8')),fixtures=JSON.parse(readFileSync(new URL('protocol-fixtures.json',base),'utf8'));
+const fixtureFile=new URL('../tests/fixtures/he30-v0.6.json',import.meta.url);
+const fixtures=JSON.parse(readFileSync(fixtureFile,'utf8'));
 function region(command,size){const out=new Uint8Array(size);for(const row of fixtures.fixtures.filter(f=>f.phase==='default')){const p=Buffer.from(row.request,'hex'),r=Buffer.from(row.response,'hex');if(p[1]===command&&p[2]===0)out.set(r.subarray(8,8+r[4]),r[5]|r[6]<<8);}return out;}
 const initial=region(0xd1,160),keyStatus=region(0xd0,208);
 class Device extends EventTarget{
@@ -33,9 +32,7 @@ class Device extends EventTarget{
   }
 }
 async function connect(){const d=new Device(),t=new HIDTransport(d);await t.open();const foundation=new FoundationClient(t);return{d,t,foundation,client:new LightingClient(foundation)};}
-test('v0.6 compiled RGB fixtures, identity and owner physical order agree with browser codec',async()=>{
-  assert.equal(fixtures.sha256,manifest.sha256);const info=await inspectImage(new Uint8Array(readFileSync(new URL(manifest.name,base))),webcrypto);
-  assert.equal(info.sha256,manifest.sha256);assert.equal(info.diagnosticProduct,'H3K06');assert.equal(info.identities[0].release,0x0600);assert.equal(info.experimental,true);
+test('v0.6 compiled RGB fixtures and physical order agree with the browser codec',async()=>{
   assert.deepEqual(LED_TO_KEY.map(i=>KEY_NAMES[i]),LED_ORDER);assert.equal(new Set(LED_TO_KEY).size,36);
   const s=decodeLightingStatus(initial);assert.equal(s.config.barCount,5);assert.equal(s.config.barEnabled,true);assert.deepEqual(s.config.color,[16,16,16]);assert.equal(s.config.mode,1);
   assert.deepEqual(encodeLighting(decodeLighting(initial.slice(16,144))),initial.slice(16,144));

@@ -1,12 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {webcrypto} from 'node:crypto';
-import {HIDTransport,inspectImage} from './protocol.mjs';
+import {HIDTransport} from './protocol.mjs';
 import {FoundationClient,encodeConfig,crc32} from './keyboard-protocol.mjs';
-const base=new URL('../firmware/custom/he30-v0.5/',import.meta.url);
-const manifest=JSON.parse(readFileSync(new URL('manifest.json',base),'utf8'));
-const fixtures=JSON.parse(readFileSync(new URL('protocol-fixtures.json',base),'utf8'));
+const fixtureFile=new URL('../tests/fixtures/he30-v0.5.json',import.meta.url);
+const fixtures=JSON.parse(readFileSync(fixtureFile,'utf8'));
 class CompiledDevice extends EventTarget{
   constructor(phase){super();this.phase=phase;this.vendorId=0x19f5;this.productId=0xfb4c;this.productName='H3K05';this.sent=[];this.collections=[{usagePage:1,usage:0,outputReports:[{reportId:0,items:[{reportSize:8,reportCount:64}]}]}];}
   async open(){this.opened=true;}async close(){this.opened=false;}
@@ -20,10 +18,7 @@ class CompiledDevice extends EventTarget{
     this.emit(Uint8Array.from(Buffer.from(row.response,'hex')));
   }
 }
-test('v0.5 identity/hash and shared transport decode actual compiled firmware responses',async()=>{
-  const inspection=await inspectImage(new Uint8Array(readFileSync(new URL(manifest.name,base))),webcrypto);
-  assert.equal(inspection.sha256,manifest.sha256);assert.equal(fixtures.sha256,manifest.sha256);
-  assert.equal(inspection.experimental,true);assert.equal(inspection.diagnosticProduct,'H3K05');assert.equal(inspection.identities[0].release,0x0500);
+test('shared transport decodes compiled v0.5 responses',async()=>{
   for(const phase of ['default','calibrated','fn-pressed']){
     const device=new CompiledDevice(phase),transport=new HIDTransport(device);await transport.open();const client=new FoundationClient(transport);
     const config=await client.readConfig(),status=await client.readStatus();

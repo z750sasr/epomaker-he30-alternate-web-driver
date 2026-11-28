@@ -29,11 +29,13 @@ class Device extends EventTarget {
     if (this.ignoreVersion&&data[0]===0x55&&data[1]===3) return;
     const b = new Uint8Array(this.productId === 0xaf22 ? 512 : 64);
     if (data[0] === 0x55 && this.productName === 'H3B03' && data[1] === 0xdc) {
-      const fixtures = JSON.parse(readFileSync(new URL('../firmware/custom/he30-v0.3/status-fixtures.json', import.meta.url), 'utf8')).fixtures;
+      const fixtures = JSON.parse(readFileSync(new URL('../tests/fixtures/he30-v0.3.json', import.meta.url), 'utf8')).fixtures;
       const match = fixtures.find(f => f.request === Buffer.from(data).toString('hex'));
       assert.ok(match); b.set(Buffer.from(match.response, 'hex'));
     } else if (data[0] === 0x55 && ['H3K05','H3K06','H3K09','H3K10','H3K11','H3K12','H3K13','H3K14','H3K15','H3K25','H3K26','H3K27','H3K28'].includes(this.productName) && [0xd0,0xd1].includes(data[1])) {
-      const fixtures = JSON.parse(readFileSync(new URL(`../firmware/custom/he30-v0.${Number(this.productName.slice(-2))}/protocol-fixtures.json`, import.meta.url),'utf8')).fixtures;
+      const path = this.productName === 'H3K28' ? '../firmware/custom/he30-v0.28/protocol-fixtures.json'
+        : `../tests/fixtures/he30-v0.${Number(this.productName.slice(-2))}.json`;
+      const fixtures = JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8')).fixtures;
       const match = fixtures.find(f=>f.phase==='default'&&f.request===Buffer.from(data).toString('hex'));
       assert.ok(match);b.set(Buffer.from(match.response,'hex'));
     } else if (data[0] === 0x55) { b[0] = 0xaa; b[1] = 3; b[8] = ['H3B03','H3K05','H3K06','H3K09','H3K10','H3K11','H3K12','H3K13','H3K14','H3K15','H3K25','H3K26','H3K27','H3K28'].includes(this.productName) ? 0 : 9; b[9] = this.productName.startsWith('H3K') ? Number.parseInt(this.productName.slice(-2),16) : this.productName === 'H3B03' ? 3 : 1; }
@@ -76,9 +78,12 @@ for (const scenario of ['permission', 'automatic', 'cancel', 'startup','foundati
     let bytes = new Uint8Array(256); const v = new DataView(bytes.buffer);
     v.setUint32(0, 0x6f, true); v.setUint32(4, 0x13, true); v.setUint32(0x38, 0x5000, true);
     bytes.set([18, 1, 0, 2, 0, 0, 0, 64, 0xf5, 0x19, 0x4c, 0xfb, 9, 1, 1, 2, 3, 1], 80);
-    if (scenario === 'startup') bytes = new Uint8Array(readFileSync(new URL('../firmware/custom/he30-v0.3/Epomaker-HE30-EXPERIMENTAL-v0.3-USB-startup.bin', import.meta.url)));
-    if(scenario==='foundation')bytes=new Uint8Array(readFileSync(new URL('../firmware/custom/he30-v0.5/Epomaker-HE30-EXPERIMENTAL-v0.5-Foundation.bin',import.meta.url)));
-    if(scenario==='rgb')bytes=new Uint8Array(readFileSync(new URL('../firmware/custom/he30-v0.6/Epomaker-HE30-EXPERIMENTAL-v0.6-RGB.bin',import.meta.url)));
+    const legacy = { startup: ['H3B03', 3], foundation: ['H3K05', 5], rgb: ['H3K06', 6] }[scenario];
+    if (legacy) {
+      const [product, version] = legacy;
+      bytes.set([0, version], 92);
+      bytes.set([12, 3, ...Array.from(product, char => [char.charCodeAt(0), 0]).flat()], 110);
+    }
     if(scenario==='pro'){
       const manifest=JSON.parse(readFileSync(new URL('../firmware/custom/he30-v0.28/manifest.json',import.meta.url),'utf8'));
       bytes=new Uint8Array(readFileSync(new URL(`../firmware/custom/he30-v0.28/${manifest.name}`,import.meta.url)));
